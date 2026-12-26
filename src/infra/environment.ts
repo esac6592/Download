@@ -10,11 +10,12 @@ import type { SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh
 import type { Deployment } from '../deployment.ts'
 import { SetupError } from '../setup.ts'
 import { CliError } from './commands.ts'
+import { packagePath } from './paths.ts'
 
 const MARKER = '# Written by dsh-superagent on every start; edits are lost.'
 /** Markers of files written under the project's earlier names (`dsh-tag`, `dsh-go`, `dsh-freelancer`), which `dsh-superagent` owns and replaces too. */
 const LEGACY_MARKERS = ['dsh-tag', 'dsh-go', 'dsh-freelancer'].map(name => `# Written by ${name} on every start; edits are lost.`)
-/** Commands workers need, which `blockedCommands` cannot block: the shims and git. */
+/** Commands workers need, or that dsh-superagent owns as shims, which `blockedCommands` cannot replace. */
 export const WORKER_COMMANDS: readonly string[] = ['gh', 'git', 'lark-cli']
 export const workerBin = (stateDir: string): string => join(stateDir, 'worker-bin')
 export const workerGitConfig = (stateDir: string): string => join(stateDir, 'worker-gitconfig')
@@ -99,8 +100,21 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
   await shim('gh', run(github.cli))
   await shim('lark-cli', feishu ? run(feishu.cli) : fail('lark-cli is unavailable: this installation has no Feishu bot.'))
+  const higgsfieldHelper = shellQuote(packagePath('skills', 'dsh-superagent-higgsfield', 'scripts', 'higgsfield_api.py'))
+  await shim('higgsfield-api', [
+    withoutShims,
+    'config="${XDG_CONFIG_HOME:-$HOME/.config}/higgsfield/credentials.env"',
+    '[ -r "$config" ] || { echo "Higgsfield credentials are not configured; see docs/006-deployment.md." >&2; exit 1; }',
+    'while IFS=\'=\' read -r name value || [ -n "$name$value" ]; do',
+    '  case "$name" in ""|\\#*) continue ;; HF_KEY|HF_API_KEY|HF_API_SECRET) export "$name=$value" ;; *) echo "Unsupported Higgsfield credential variable." >&2; exit 1 ;; esac',
+    'done < "$config"',
+    'if [ -z "${HF_KEY:-}" ] && { [ -z "${HF_API_KEY:-}" ] || [ -z "${HF_API_SECRET:-}" ]; }; then echo "Higgsfield credentials are incomplete." >&2; exit 1; fi',
+    'python="$HOME/.local/share/higgsfield-venv/bin/python"',
+    '[ -x "$python" ] || { echo "Higgsfield SDK environment is missing; see docs/006-deployment.md." >&2; exit 1; }',
+    `exec "$python" ${higgsfieldHelper} "$@"`,
+  ].join('\n'))
   for (const name of new Set(blockedCommands.filter(name => !WORKER_COMMANDS.includes(name)))) {
-    await shim(name, fail(`${name} is blocked in this installation; use gh, which acts as ${github.login}.`))
+    await shim(name, fail(name === 'higgsfield-api' ? `${name} is blocked in this installation.` : `${name} is blocked in this installation; use gh, which acts as ${github.login}.`))
   }
   for (const name of before) if (!kept.has(name)) await unlink(join(dir, name))
   await own(workerGitConfig(stateDir), [

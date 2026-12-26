@@ -68,6 +68,24 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 
    Both configurations share the keychain entry for the app secret. To remove only the bot configuration, delete its directory; do not run `lark-cli config remove`, which would affect the shared secret.
 
+### Higgsfield API (optional)
+
+The built-in `dsh-superagent-higgsfield` skill uses Higgsfield Cloud's official Python SDK for image and video requests. It does not generate media during setup. Generations are billable and happen only when a person explicitly requests them.
+
+Run these steps as the OS account that runs DSH:
+
+```sh
+umask 077
+python3 -m venv "$HOME/.local/share/higgsfield-venv"
+"$HOME/.local/share/higgsfield-venv/bin/python" -m pip install higgsfield-client
+config="${XDG_CONFIG_HOME:-$HOME/.config}/higgsfield"
+install -d -m 700 "$config"
+"${EDITOR:-vi}" "$config/credentials.env"
+chmod 600 "$config/credentials.env"
+```
+
+In the private credentials file, enter either `HF_KEY=api-key:api-secret` or both `HF_API_KEY=api-key` and `HF_API_SECRET=api-secret`, using credentials from [Higgsfield Cloud](https://cloud.higgsfield.ai/). Do not put credentials in the repository, a prompt, or chat. The `higgsfield-api` worker command reads only these variables and invokes a fixed SDK helper; it does not provide a general Python command with the credentials loaded. The DSH worker can still read files accessible to its OS account; use a dedicated OS account for the agent if its Higgsfield credentials must be isolated from your personal files.
+
 ## Install
 
 Run this block once, on a machine that has no `superagent` profile yet:
